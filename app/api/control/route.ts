@@ -2,11 +2,12 @@ import {and,eq,desc} from 'drizzle-orm';
 import {z} from 'zod';
 import {getDb} from '../../../db';
 import {clients,records} from '../../../db/schema';
+import {agentSchema} from '../../../lib/agent-config';
 import {getChatGPTUser} from '../../chatgpt-auth';
 export const dynamic='force-dynamic';
 const clientSchema=z.object({id:z.string().uuid().optional(),name:z.string().trim().min(1).max(140),industry:z.string().max(160).default(''),website:z.string().max(500).default(''),contact:z.string().max(500).default(''),status:z.enum(['prospect','onboarding','active','paused','offboarded']),scope:z.string().max(6000).default(''),notes:z.string().max(6000).default('')});
-const states={task:['pending','working','review','done'],integration:['not_configured','permission_pending','configured','revoked'],subscription:['planned','active','cancelled'],fee:['estimated','agreed'],invoice:['issued','paid','void'],payment:['received'],cost:['paid'],handover:['pending','done'],lead:['new','contacted','qualified','proposal','won','lost','opt_out']} as const;
-const recordSchema=z.object({id:z.string().uuid().optional(),clientId:z.string().uuid(),kind:z.enum(['task','integration','subscription','fee','invoice','payment','cost','handover','lead']),name:z.string().trim().min(1).max(160),status:z.string().max(60),detail:z.string().max(6000).default(''),amount:z.number().int().min(0).max(1000000000).nullable().default(null),date:z.string().max(10).default(''),reference:z.string().max(500).default('')});
+const states={task:['pending','working','review','done'],integration:['not_configured','permission_pending','configured','revoked'],subscription:['planned','active','cancelled'],fee:['estimated','agreed'],invoice:['issued','paid','void'],payment:['received'],cost:['paid'],handover:['pending','done'],agent:['agent_draft','agent_review','agent_configured','agent_paused'],lead:['new','contacted','qualified','proposal','won','lost','opt_out']} as const;
+const recordSchema=z.object({id:z.string().uuid().optional(),clientId:z.string().uuid(),kind:z.enum(['task','integration','subscription','fee','invoice','payment','cost','handover','lead','agent']),name:z.string().trim().min(1).max(160),status:z.string().max(60),detail:z.string().max(6000).default(''),amount:z.number().int().min(0).max(1000000000).nullable().default(null),date:z.string().max(10).default(''),reference:z.string().max(500).default('')});
 function respond(data:unknown,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store'}})}
 async function identity(){return await getChatGPTUser()}
 export async function GET(){const user=await identity();if(!user)return respond({error:'Sesión requerida'},401);const db=getDb();const cs=await db.select().from(clients).where(eq(clients.owner,user.userId)).orderBy(desc(clients.updated));const rs=await db.select().from(records).where(eq(records.owner,user.userId)).orderBy(desc(records.updated));return respond({clients:cs.map(({owner,...r})=>r),records:rs.map(({owner,...r})=>r)});}
@@ -15,5 +16,12 @@ export async function POST(req:Request){const user=await identity();if(!user)ret
  const lead=z.object({source:z.string().min(1).max(120),email:z.string().max(320).default(''),phone:z.string().max(80).default(''),profile:z.string().max(500).default(''),campaign:z.string().max(200).default(''),form:z.string().max(200).default(''),consent:z.string().max(200).default(''),notes:z.string().max(3500).default('')}).parse(JSON.parse(v.detail));
  if(v.reference){const previous=await db.select().from(records).where(and(eq(records.owner,user.userId),eq(records.clientId,v.clientId),eq(records.kind,'lead'),eq(records.reference,v.reference)));if(previous.some(p=>p.id!==v.id&&JSON.parse(p.detail).source===lead.source))return respond({error:'Ya existe un lead con ese identificador y fuente.'},409);}
  v.detail=JSON.stringify(lead);
+ }if(v.kind==='agent'){
+ const cfg=agentSchema.parse(JSON.parse(v.detail));
+ const modules=await db.select({id:records.id}).from(records).where(and(eq(records.owner,user.userId),eq(records.clientId,v.clientId),eq(records.kind,'integration')));
+ const permitted=new Set(modules.map(m=>m.id));
+ if(cfg.moduleIds.some(id=>!permitted.has(id)))return respond({error:'El agente sólo puede referenciar módulos de su propia empresa.'},400);
+ if(v.status==='agent_configured'&&cfg.trigger==='scheduled'&&!cfg.cadence.trim())return respond({error:'Definí la cadencia prevista antes de marcar la configuración como lista.'},400);
+ v.detail=JSON.stringify({...cfg,moduleIds:[...new Set(cfg.moduleIds)]});
  }const {id,...rest}=v;if(id){const existing=await db.select({id:records.id}).from(records).where(and(eq(records.id,id),eq(records.owner,user.userId),eq(records.clientId,v.clientId),eq(records.kind,v.kind)));if(!existing.length)return respond({error:'Registro no encontrado'},404);await db.update(records).set({...rest,updated:now}).where(and(eq(records.id,id),eq(records.owner,user.userId),eq(records.clientId,v.clientId)));return respond({ok:true,id});}const newId=crypto.randomUUID();await db.insert(records).values({...rest,id:newId,owner:user.userId,created:now,updated:now});return respond({ok:true,id:newId});}
  return respond({error:'Acción no reconocida'},400)}catch(e){return respond({error:e instanceof z.ZodError?'Revisá los datos requeridos.':'No se pudo guardar el registro.'},400)}}

@@ -18,3 +18,8 @@ The private deployment uses Sites authentication. For another environment, repla
 
 ## Source release
 This public repository is the implementation core of the version hosted privately by Vikinga. It is not a standalone production deployment: the host-specific build adapter, project identity and credentials are intentionally omitted. The original owner-private environment supplies the verified identity and D1 runtime. Consumers must implement trusted identity and database adapters and run security/integration tests before deployment. No client data, live credentials, private deployment identifiers or URLs are included. No software license is specified at this stage.
+
+
+## Version 0.2 — Agency agent configuration
+
+Each client can configure independent agents using editable templates for paid media, CRM, SEO, social/content, ecommerce, web and analytics. Agent configuration includes the objective, instructions, KPI, planned provider/model, manual/scheduled/event trigger, proposed autonomy, selected module IDs, proposed spending limit and human escalation rule. The backend verifies that selected module records belong to the same client and authenticated agency. Every external action requires approval. This release does **not** execute the agent, ingest live data, send messages or place advertising spend. A future execution engine must verify actual connector scopes, approval version, provider-level budget, reliable spend, idempotency and audit before each external operation.
